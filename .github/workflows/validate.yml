@@ -1,0 +1,67 @@
+name: Validate fixtures
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tree and changes
+        shell: python
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import os, re, subprocess, sys
+
+          LIMIT = 100_000_000
+          SESSIONS = "packages/test-fixtures/artifacts/sessions/"
+          RECORDING = re.compile(r"\.(bin|riqdump|ibt)(\.gz)?(\.part\d+)?$")
+
+          def git(*args):
+              out = subprocess.run(["git", *args], check=True, capture_output=True).stdout
+              return [os.fsdecode(item) for item in out.split(b"\0") if item]
+
+          def safe(path):
+              return ascii(path).replace("%", "%25")
+
+          errors = []
+          paths = set()
+          for entry in git("ls-tree", "-r", "-l", "-z", "HEAD"):
+              meta, path = entry.split("\t", 1)
+              mode, kind, _, size = meta.split()
+              paths.add(path)
+              if mode == "120000":
+                  errors.append(f"symlink: {safe(path)}")
+                  continue
+              if kind != "blob":
+                  errors.append(f"not a regular file: {safe(path)}")
+                  continue
+              if int(size) > LIMIT:
+                  errors.append(f"over 100 MB: {safe(path)}")
+              if path.endswith(".gz") and subprocess.run(["gzip", "-t", "--", path]).returncode != 0:
+                  errors.append(f"corrupt gzip: {safe(path)}")
+
+          span = os.environ["BASE_SHA"] + "...HEAD"
+          for path in git("diff", "--name-only", "--no-renames", "--diff-filter=MDT", "-z", span):
+              print(f"::warning::existing file changed or deleted: {safe(path)}")
+
+          for path in git("diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", span):
+              if not path.startswith(SESSIONS) or not RECORDING.search(path):
+                  continue
+              provenance = RECORDING.sub("", path) + ".provenance.md"
+              if provenance not in paths:
+                  errors.append(f"missing {safe(provenance)} for {safe(path)}")
+
+          for error in errors:
+              print(f"::error::{error}")
+          sys.exit(1 if errors else 0)
