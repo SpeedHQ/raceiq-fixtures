@@ -1,6 +1,6 @@
 # RaceIQ fixtures
 
-Large recordings and source assets used by [RaceIQ](https://github.com/SpeedHQ/RaceIQ).
+Recordings and large source assets used by [RaceIQ](https://github.com/SpeedHQ/RaceIQ).
 Paths mirror the RaceIQ repository. RaceIQ pins one commit of this repository and
 downloads only the files it needs.
 
